@@ -144,10 +144,58 @@ operations for audit records.
 npm test
 ```
 
-The Jest suite runs the portable migrations against pg-mem with PostgreSQL
-features disabled. pg-mem cannot parse exclusion constraints or advisory locks
-and mishandles partial unique indexes on composite-FK parent tables after an
-`UPDATE`, so those constraints are covered by the `.postgres.sql` add-on instead.
+The default Jest suite runs the portable migrations against pg-mem with
+PostgreSQL features disabled. pg-mem cannot parse exclusion constraints or
+advisory locks and mishandles partial unique indexes on composite-FK parent
+tables after an `UPDATE`, so those constraints are covered by the
+`.postgres.sql` add-on instead.
+
+### PostgreSQL persistence and integration tests
+
+The persistence suite runs the same service flows against a real PostgreSQL
+database, so it covers the PostgreSQL-only constraints, real transactions and
+rollbacks, row locking, and append-only audit triggers that pg-mem cannot
+emulate.
+
+Start the Podman (or Docker) test database:
+
+```powershell
+./scripts/postgres-test-db.ps1 up
+```
+
+Then run the integration suite:
+
+```bash
+npm run test:integration
+```
+
+Run everything:
+
+```bash
+npm run test:all
+```
+
+The script creates a `payjar-postgres` container on `127.0.0.1:55432` with the
+`payjar` application database and the `payjar_test` test database. Override the
+test connection with `TEST_DATABASE_URL` if you use another server:
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/payjar_test npm run test:integration
+```
+
+The integration suite drops and recreates the `public` schema of the test
+database, so never point `TEST_DATABASE_URL` at a database that contains data
+you want to keep.
+
+Use `127.0.0.1` rather than `localhost` with Podman on Windows: `localhost` can
+resolve to IPv6 `::1`, while Podman publishes the port on IPv4.
+
+Stop the test database when you are finished:
+
+```powershell
+./scripts/postgres-test-db.ps1 down
+```
+
 
 ## API endpoints
 

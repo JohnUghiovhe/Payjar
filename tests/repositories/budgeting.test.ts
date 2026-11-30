@@ -45,6 +45,7 @@ import {
   recordIncomeEntry,
   RepositoryError,
   saveJarAllocation,
+  toLocalDate,
 } from '../../src/repositories/budgeting/index.js';
 
 const USER_1 = '00000000-0000-0000-0000-000000000001';
@@ -478,5 +479,12 @@ describe('budgeting repositories', () => {
     await expect(
       listPeriodJarSummaries(pool, period.id),
     ).resolves.toHaveLength(1);
+  });
+
+  test('formats database dates without shifting the calendar day', () => {
+    // node-postgres returns date columns as a Date at local midnight. This
+    // guards against toISOString() shifting the day in positive UTC offsets.
+    expect(toLocalDate(new Date(2026, 10, 1))).toBe('2026-11-01');
+    expect(toLocalDate('2026-12-31')).toBe('2026-12-31');
   });
 });
