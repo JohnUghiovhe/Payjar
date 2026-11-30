@@ -7,8 +7,11 @@
     "build": "node init && tsc -p tsconfig.json",
     "start": "node init && node dist/server.js",
     "dev": "node init && tsc -w -p tsconfig.json",
+    "migrate": "node dist/migrate.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
-    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch"
+    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
+    "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand",
+    "test:all": "npm test && npm run test:integration"
   },
   "keywords": [
     "wallet",
