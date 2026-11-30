@@ -786,23 +786,23 @@ export class BudgetingService {
         throw new AppError(409, 'The next period overlaps an existing period.');
       }
 
-      const [
-        jars,
-        allocations,
-        incomes,
-        expenses,
-        carryForwards,
-        priorSummaries,
-        priorRollovers,
-      ] = await Promise.all([
-        listJars(client, budget.id, { includeDeleted: true }),
-        listJarAllocations(client, period.id),
-        listIncomeEntries(client, period.id),
-        listExpenses(client, period.id),
-        listJarCarryForwards(client, budget.id, period.sequence),
-        listPeriodJarSummaries(client, period.id, { includeSuperseded: true }),
-        listRolloverRecords(client, period.id, { includeSuperseded: true }),
-      ]);
+      // Run these on the transaction client one at a time: node-postgres does
+      // not support concurrent queries on a single client, and pg@9 removes it.
+      const jars = await listJars(client, budget.id, { includeDeleted: true });
+      const allocations = await listJarAllocations(client, period.id);
+      const incomes = await listIncomeEntries(client, period.id);
+      const expenses = await listExpenses(client, period.id);
+      const carryForwards = await listJarCarryForwards(
+        client,
+        budget.id,
+        period.sequence,
+      );
+      const priorSummaries = await listPeriodJarSummaries(client, period.id, {
+        includeSuperseded: true,
+      });
+      const priorRollovers = await listRolloverRecords(client, period.id, {
+        includeSuperseded: true,
+      });
 
       const allocationByJar = new Map(
         allocations.map(allocation => [allocation.jarId, allocation.amountKobo]),

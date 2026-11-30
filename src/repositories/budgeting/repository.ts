@@ -60,8 +60,24 @@ export const toIsoTimestamp = (value: DbTimestamp): string =>
 export const toIsoTimestampOrNull = (value: DbTimestamp | null): string | null =>
   value === null ? null : toIsoTimestamp(value);
 
-export const toLocalDate = (value: DbTimestamp): LocalDate =>
-  (value instanceof Date ? value.toISOString() : value).slice(0, 10);
+/**
+ * Converts a PostgreSQL `date` value to YYYY-MM-DD.
+ *
+ * node-postgres parses a `date` into a Date at local midnight. Using
+ * toISOString() would shift the calendar day for any positive UTC offset
+ * (for example Africa/Lagos, UTC+1), so format the local components instead.
+ */
+export const toLocalDate = (value: DbTimestamp): LocalDate => {
+  if (!(value instanceof Date)) {
+    return value.slice(0, 10);
+  }
+
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+
+  return `${year}-${month}-${day}`;
+};
 
 export const toLocalDateOrNull = (value: DbTimestamp | null): LocalDate | null =>
   value === null ? null : toLocalDate(value);
