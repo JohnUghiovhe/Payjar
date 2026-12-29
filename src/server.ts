@@ -7,10 +7,15 @@ import { WalletService } from './service.js';
 const bootstrap = async (): Promise<void> => {
   dotenv.config();
 
+  const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+  if (!paystackSecretKey) {
+    throw new Error('PAYSTACK_SECRET_KEY is required to start the wallet API.');
+  }
+
   const pool = createDatabasePool();
   await initializeDatabase(pool);
 
-  const walletService = new WalletService(pool, process.env.PAYSTACK_SECRET_KEY ?? 'paystack_secret_missing');
+  const walletService = new WalletService(pool, paystackSecretKey);
   await walletService.seedSettlementAccount();
 
   const app = createApp(walletService);
