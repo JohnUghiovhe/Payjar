@@ -1,6 +1,7 @@
 import { Pool } from 'pg';
 
 import { initializeDatabase } from '../../../src/database.js';
+import { validateTestDatabaseUrl } from './test-database-url.js';
 
 /**
  * A real PostgreSQL database is required for the persistence and integration
@@ -8,8 +9,10 @@ import { initializeDatabase } from '../../../src/database.js';
  * TEST_DATABASE_URL when using another server.
  */
 export const TEST_DATABASE_URL =
-  process.env.TEST_DATABASE_URL ??
-  'postgresql://postgres:postgres@127.0.0.1:55432/payjar_test';
+  validateTestDatabaseUrl(
+    process.env.TEST_DATABASE_URL ??
+      'postgresql://postgres:postgres@127.0.0.1:55432/payjar_test',
+  );
 
 export const createTestPool = (): Pool =>
   new Pool({ connectionString: TEST_DATABASE_URL, max: 10 });
@@ -19,7 +22,17 @@ export const createTestPool = (): Pool =>
  * constraints, partial unique indexes, append-only triggers) are applied from
  * scratch. This database is dedicated to tests.
  */
+const assertDedicatedTestDatabase = async (pool: Pool): Promise<void> => {
+  const result = await pool.query<{ database: string }>(
+    'SELECT current_database() AS database',
+  );
+  if (result.rows[0]?.database !== 'payjar_test') {
+    throw new Error('Refusing destructive tests outside payjar_test.');
+  }
+};
+
 export const resetSchema = async (pool: Pool): Promise<void> => {
+  await assertDedicatedTestDatabase(pool);
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
   await initializeDatabase(pool);
@@ -46,6 +59,7 @@ const TRUNCATE_TABLES = `
 `;
 
 export const clearData = async (pool: Pool): Promise<void> => {
+  await assertDedicatedTestDatabase(pool);
   await pool.query(
     'ALTER TABLE audit_events DISABLE TRIGGER audit_events_prevent_truncate',
   );

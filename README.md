@@ -17,19 +17,18 @@ PayJar is a backend-driven wallet and transaction system built around double-ent
 
 ## Environment variables
 
-Create an `.env` file with the following values:
+Copy `.env.example` to `.env` and fill in a local PostgreSQL connection
+string and a Paystack test secret. Never commit actual credentials. The wallet
+API refuses to start without a configured Paystack secret.
 
-```bash
-PORT=3000
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/payjar
-PAYSTACK_SECRET_KEY=your_paystack_secret
-PAYSTACK_PUBLIC_KEY=your_paystack_public_key
-```
+The legacy wallet routes are not authenticated. Use them only in a private
+local development environment until authentication and ownership enforcement
+are implemented.
 
 ## Run locally
 
 ```bash
-npm install
+npm ci --ignore-scripts
 npm run build
 npm start
 ```
@@ -177,15 +176,13 @@ npm run test:all
 
 The script creates a `payjar-postgres` container on `127.0.0.1:55432` with the
 `payjar` application database and the `payjar_test` test database. Override the
-test connection with `TEST_DATABASE_URL` if you use another server:
+test connection with `TEST_DATABASE_URL` if you use another local server:
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/payjar_test npm run test:integration
 ```
 
-The integration suite drops and recreates the `public` schema of the test
-database, so never point `TEST_DATABASE_URL` at a database that contains data
-you want to keep.
+The integration suite drops and recreates the `public` schema. It only accepts local PostgreSQL URLs for a dedicated database named `payjar_test` without connection query overrides. Never point it at a database containing data you want to keep.
 
 Use `127.0.0.1` rather than `localhost` with Podman on Windows: `localhost` can
 resolve to IPv6 `::1`, while Podman publishes the port on IPv4.
