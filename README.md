@@ -12,8 +12,15 @@ PayJar is a backend-driven wallet and transaction system built around double-ent
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 24.22.3 (npm 11.19.1; the project supports Node.js 24 and npm 11)
 - PostgreSQL 14+
+
+Use Node Version Manager (nvm) to select the project runtime:
+
+```bash
+nvm install 24.22.3
+nvm use 24.22.3
+```
 
 ## Environment variables
 
@@ -30,8 +37,14 @@ are implemented.
 ```bash
 npm ci --ignore-scripts
 npm run build
+npm run typecheck
 npm start
 ```
+
+`npm run build` compiles the application into `dist/`. `npm run typecheck`
+validates the same source without writing build output. Dependency lifecycle
+scripts are disabled during installation; this project does not require them
+to build or run.
 
 The server applies pending migrations from `database/migrations` at startup
 before serving traffic.

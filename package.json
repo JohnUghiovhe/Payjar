@@ -5,6 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/server.js",
     "dev": "tsc -w -p tsconfig.json",
     "migrate": "node dist/migrate.js",
@@ -22,19 +23,23 @@
   "author": "",
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11.19.1 <12"
+  },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^4.18.2",
     "pg": "^8.13.1",
     "swagger-ui-express": "^5.0.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^4.17.21",
     "@types/jest": "^29.5.14",
-    "@types/node": "^20.4.2",
+    "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
     "@types/supertest": "^6.0.2",
     "@types/swagger-ui-express": "^4.1.8",
@@ -44,5 +49,8 @@
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
     "typescript": "^6.0.2"
+  },
+  "overrides": {
+    "qs": "^6.16.3"
   }
 }
