@@ -1,4 +1,5 @@
-import { describe, expect, test } from '@jest/globals';
+import { afterEach, describe, expect, test } from '@jest/globals';
+import type { Pool } from 'pg';
 import { newDb } from 'pg-mem';
 
 import { initializeDatabase } from '../src/database.js';
@@ -9,11 +10,14 @@ const BUDGET_1 = '10000000-0000-0000-0000-000000000001';
 const PERIOD_1 = '20000000-0000-0000-0000-000000000001';
 const CATEGORY_1 = '30000000-0000-0000-0000-000000000001';
 const JAR_1 = '40000000-0000-0000-0000-000000000001';
+const FIXED_TIMESTAMP = '2026-11-10T12:00:00.000Z';
+const openPools = new Set<Pool>();
 
 const createTestDatabase = async () => {
   const db = newDb();
   const pgAdapter = db.adapters.createPg();
   const pool = new pgAdapter.Pool();
+  openPools.add(pool);
 
   await initializeDatabase(pool, { postgresFeatures: false });
 
@@ -63,9 +67,9 @@ const closePeriod = (
          total_released_kobo = 0,
          total_carried_kobo = 0,
          total_shortfall_kobo = 0,
-         closed_at = now()
+         closed_at = $2
      WHERE id = $1`,
-    [periodId],
+    [periodId, FIXED_TIMESTAMP],
   );
 
 const BUDGETING_TABLES = [
@@ -85,6 +89,12 @@ const BUDGETING_TABLES = [
 ];
 
 describe('budgeting database schema', () => {
+  afterEach(async () => {
+    const pools = [...openPools];
+    openPools.clear();
+    await Promise.all(pools.map(pool => pool.end()));
+  });
+
   test('creates every approved budgeting table', async () => {
     const pool = await createTestDatabase();
 
@@ -142,8 +152,8 @@ describe('budgeting database schema', () => {
       pool.query(
         `INSERT INTO expenses
            (id, user_id, budget_period_id, category_id, amount_kobo, occurred_at)
-         VALUES ('50000000-0000-0000-0000-000000000001', $1, $2, $3, 0, now())`,
-        [USER_1, PERIOD_1, CATEGORY_1],
+         VALUES ('50000000-0000-0000-0000-000000000001', $1, $2, $3, 0, $4)`,
+        [USER_1, PERIOD_1, CATEGORY_1, FIXED_TIMESTAMP],
       ),
     ).rejects.toBeTruthy();
 
@@ -209,8 +219,8 @@ describe('budgeting database schema', () => {
       pool.query(
         `INSERT INTO income_entries
            (id, user_id, budget_period_id, amount_kobo, status, received_at)
-         VALUES ('70000000-0000-0000-0000-000000000002', $1, $2, 500, 'received', now())`,
-        [USER_1, PERIOD_1],
+         VALUES ('70000000-0000-0000-0000-000000000002', $1, $2, 500, 'received', $3)`,
+        [USER_1, PERIOD_1, FIXED_TIMESTAMP],
       ),
     ).resolves.toBeDefined();
   });
@@ -223,8 +233,8 @@ describe('budgeting database schema', () => {
       pool.query(
         `INSERT INTO expenses
            (id, user_id, budget_period_id, category_id, entry_type, amount_kobo, occurred_at)
-         VALUES ('50000000-0000-0000-0000-000000000001', $1, $2, $3, 'refund', 10, now())`,
-        [USER_1, PERIOD_1, CATEGORY_1],
+         VALUES ('50000000-0000-0000-0000-000000000001', $1, $2, $3, 'refund', 10, $4)`,
+        [USER_1, PERIOD_1, CATEGORY_1, FIXED_TIMESTAMP],
       ),
     ).rejects.toBeTruthy();
 
@@ -251,6 +261,8 @@ describe('budgeting database schema', () => {
     await seedBudget(pool);
     await closePeriod(pool, PERIOD_1);
 
+    // Raw SQL checks schema constraints only; closed-period write rejection is a
+    // service invariant covered by BudgetingService's 409-conflict tests.
     await expect(
       pool.query(
         `INSERT INTO jar_allocations

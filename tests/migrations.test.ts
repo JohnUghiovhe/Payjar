@@ -2,15 +2,20 @@ import { mkdtemp, rm, writeFile } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
-import { describe, expect, test } from '@jest/globals';
+import { afterEach, describe, expect, test } from '@jest/globals';
+import type { Pool } from 'pg';
 import { newDb } from 'pg-mem';
 
 import { initializeDatabase } from '../src/database.js';
 import { runMigrations } from '../src/migrations.js';
 
+const openPools = new Set<Pool>();
+
 const createPool = () => {
   const db = newDb();
-  return new (db.adapters.createPg().Pool)();
+  const pool = new (db.adapters.createPg().Pool)();
+  openPools.add(pool);
+  return pool;
 };
 
 const createMigrationFixture = async (
@@ -30,6 +35,12 @@ const removeMigrationFixture = async (directory: string): Promise<void> => {
 };
 
 describe('database migrations', () => {
+  afterEach(async () => {
+    const pools = [...openPools];
+    openPools.clear();
+    await Promise.all(pools.map(pool => pool.end()));
+  });
+
   test('applies the initial migration once and tracks it', async () => {
     const pool = createPool();
 

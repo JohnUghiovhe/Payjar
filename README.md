@@ -154,13 +154,20 @@ operations for audit records.
 
 ```bash
 npm test
+npm run test:coverage
 ```
 
 The default Jest suite runs the portable migrations against pg-mem with
-PostgreSQL features disabled. pg-mem cannot parse exclusion constraints or
+PostgreSQL features disabled. It excludes `tests/integration/` and does not need
+a running PostgreSQL instance. pg-mem cannot parse exclusion constraints or
 advisory locks and mishandles partial unique indexes on composite-FK parent
 tables after an `UPDATE`, so those constraints are covered by the
 `.postgres.sql` add-on instead.
+
+`npm run test:coverage` writes reports to `coverage/` (HTML, lcov, JSON, and
+terminal text) and enforces the measured baseline floors. See
+[`docs/TEST-BASELINE.md`](docs/TEST-BASELINE.md) for baseline measurements,
+pg-mem limitations, and the no-unjustified-regression policy.
 
 ### PostgreSQL persistence and integration tests
 

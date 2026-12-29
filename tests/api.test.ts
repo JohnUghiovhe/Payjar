@@ -1,7 +1,8 @@
 import { createHmac } from 'crypto';
 
-import { beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import request from 'supertest';
+import type { Pool } from 'pg';
 import { IMemoryDb, newDb } from 'pg-mem';
 
 import { createApp } from '../src/app.js';
@@ -9,13 +10,13 @@ import { initializeDatabase } from '../src/database.js';
 import { WalletService } from '../src/service.js';
 
 describe('PayJar API', () => {
-  let db: IMemoryDb;
+  let pool: Pool;
   let app: ReturnType<typeof createApp>;
 
   beforeEach(async () => {
-    db = newDb();
+    const db = newDb();
     const pgAdapter = db.adapters.createPg();
-    const pool = new pgAdapter.Pool();
+    pool = new pgAdapter.Pool();
 
     await initializeDatabase(pool, { postgresFeatures: false });
 
@@ -23,6 +24,10 @@ describe('PayJar API', () => {
     await service.seedSettlementAccount();
 
     app = createApp(service);
+  });
+
+  afterEach(async () => {
+    await pool.end();
   });
 
   test('creates a wallet', async () => {

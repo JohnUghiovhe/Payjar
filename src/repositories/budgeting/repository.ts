@@ -63,18 +63,26 @@ export const toIsoTimestampOrNull = (value: DbTimestamp | null): string | null =
 /**
  * Converts a PostgreSQL `date` value to YYYY-MM-DD.
  *
- * node-postgres parses a `date` into a Date at local midnight. Using
- * toISOString() would shift the calendar day for any positive UTC offset
- * (for example Africa/Lagos, UTC+1), so format the local components instead.
+ * node-postgres parses a `date` at local midnight, while pg-mem returns it at UTC
+ * midnight. Use UTC fields only for the exact UTC-midnight representation; a
+ * local-midnight Date in a non-UTC offset never has a 00:00:00.000 UTC time.
  */
 export const toLocalDate = (value: DbTimestamp): LocalDate => {
   if (!(value instanceof Date)) {
     return value.slice(0, 10);
   }
 
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, '0');
-  const day = String(value.getDate()).padStart(2, '0');
+  const utcTimeOfDay =
+    value.getUTCHours() +
+    value.getUTCMinutes() +
+    value.getUTCSeconds() +
+    value.getUTCMilliseconds();
+  const [year, monthNumber, dayNumber] =
+    utcTimeOfDay === 0
+      ? [value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate()]
+      : [value.getFullYear(), value.getMonth() + 1, value.getDate()];
+  const month = String(monthNumber).padStart(2, '0');
+  const day = String(dayNumber).padStart(2, '0');
 
   return `${year}-${month}-${day}`;
 };
