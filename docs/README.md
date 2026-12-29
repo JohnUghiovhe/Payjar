@@ -9,6 +9,7 @@ This folder contains the initial product and technical direction for PAYJAR.
 | [Technical requirements (TRD)](./TRD.md) | Architecture, data model, APIs, security, delivery and technical decisions |
 | [Database domain model](./DATABASE-DOMAIN-MODEL.md) | Final budgeting entities, relationships, constraints, money storage and ERD (DB-01) |
 | [Database migrations](./DATABASE-MIGRATIONS.md) | Migration layout, tracking, execution, failed-migration handling and test-environment behaviour (DB-03) |
+| [Test and coverage baseline](./TEST-BASELINE.md) | Portable test baseline, failure classification, pg-mem boundaries and coverage policy (PAYJAR-003) |
 
 ## Document status
 

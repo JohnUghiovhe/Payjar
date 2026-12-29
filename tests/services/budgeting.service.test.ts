@@ -1,4 +1,5 @@
-import { describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import type { Pool } from 'pg';
 import { newDb } from 'pg-mem';
 
 import { initializeDatabase } from '../../src/database.js';
@@ -28,6 +29,7 @@ const CATEGORY_1 = '30000000-0000-0000-0000-000000000001';
 const JAR_STANDARD = '40000000-0000-0000-0000-000000000001';
 const JAR_SAVINGS = '40000000-0000-0000-0000-000000000002';
 let idempotencyCounter = 0;
+const openPools = new Set<Pool>();
 
 const nextIdempotencyKey = (): string =>
   `budgeting-test-${++idempotencyCounter}`;
@@ -51,12 +53,12 @@ const createTransactionalPool = <PoolType extends object>(
     }>;
   };
 
-  let snapshot: ReturnType<typeof db.backup> | null = null;
-
   const wrapped = {
     query: (text: string, values?: unknown[]) => raw.query(text, values),
     connect: async () => {
       const client = await raw.connect();
+      // Keep transaction snapshots isolated per checked-out client.
+      let snapshot: ReturnType<typeof db.backup> | null = null;
 
       return {
         query: async (text: string, values?: unknown[]) => {
@@ -95,8 +97,10 @@ const createTestContext = async (
 ) => {
   const db = newDb();
   const pool = new (db.adapters.createPg().Pool)();
+  openPools.add(pool);
   await initializeDatabase(pool, { postgresFeatures: false });
   // pg-mem silently omits rollover rows when these partial indexes are active.
+  // Real index and constraint enforcement is verified by test:integration.
   await pool.query(
     `DROP INDEX IF EXISTS rollover_records_jar_revision;
      DROP INDEX IF EXISTS rollover_records_general_revision;
@@ -150,6 +154,16 @@ const sum = (amounts: readonly Kobo[]): Kobo =>
   amounts.reduce((total, amount) => total + amount, 0n);
 
 describe('BudgetingService', () => {
+  beforeEach(() => {
+    idempotencyCounter = 0;
+  });
+
+  afterEach(async () => {
+    const pools = [...openPools];
+    openPools.clear();
+    await Promise.all(pools.map(pool => pool.end()));
+  });
+
   test('closes, reopens, revises rollover, and activates the funded next period', async () => {
     const { pool, service } = await createTestContext();
     const budget = await createBudgetWithPeriod(service);
@@ -1121,9 +1135,9 @@ describe('BudgetingService', () => {
            total_released_kobo = 0,
            total_carried_kobo = 0,
            total_shortfall_kobo = 0,
-           closed_at = now()
+           closed_at = $2
        WHERE id = $1`,
-      [state.period.id],
+      [state.period.id, '2026-11-10T12:00:00.000Z'],
     );
 
     await expect(
