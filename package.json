@@ -12,7 +12,14 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --coverage",
-    "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand",
+    "test:db:up": "node scripts/postgres-test-db.mjs up",
+    "test:db:recreate": "node scripts/postgres-test-db.mjs recreate",
+    "test:db:ready": "node scripts/postgres-test-db.mjs ready",
+    "test:db:status": "node scripts/postgres-test-db.mjs status",
+    "test:db:reset": "node scripts/postgres-test-db.mjs reset",
+    "test:db:stop": "node scripts/postgres-test-db.mjs stop",
+    "test:db:down": "node scripts/postgres-test-db.mjs down",
+    "test:integration": "npm run test:db:ready && node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand",
     "test:all": "npm test && npm run test:integration"
   },
   "keywords": [
