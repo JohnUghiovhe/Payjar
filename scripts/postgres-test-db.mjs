@@ -472,11 +472,23 @@ const down = async () => {
     throw new Error(`Container "${CONTAINER_NAME}" is still present after removal.`);
   }
 
-  console.log(
-    removedContainer || removedVolume
-      ? `Removed disposable test resources (${removedContainer ? CONTAINER_NAME : 'no container'}${removedVolume ? `, volume ${VOLUME_NAME}` : ''}). Development containers and volumes were not touched.`
-      : `No disposable test resources found to remove. Development containers and volumes were not touched.`,
-  );
+  if (composeManaged) {
+    console.log(
+      `Removed disposable test resources via ${compose.label} down -v (project ${PROJECT_NAME}, container ${CONTAINER_NAME}, volume ${VOLUME_NAME}). Development containers and volumes were not touched.`,
+    );
+  } else if (removedContainer || removedVolume) {
+    const parts = [
+      removedContainer ? CONTAINER_NAME : null,
+      removedVolume ? `volume ${VOLUME_NAME}` : null,
+    ].filter(Boolean).join(', ');
+    console.log(
+      `Removed disposable test resources (${parts}). Development containers and volumes were not touched.`,
+    );
+  } else {
+    console.log(
+      'No disposable test resources found to remove. Development containers and volumes were not touched.',
+    );
+  }
 };
 
 const main = async () => {
