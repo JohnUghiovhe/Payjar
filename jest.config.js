@@ -18,4 +18,15 @@ export default {
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   collectCoverageFrom: ['src/**/*.ts', '!src/server.ts'],
+  coverageDirectory: '<rootDir>/coverage',
+  coverageReporters: ['text', 'text-summary', 'html', 'lcov', 'json', 'json-summary'],
+  // Measured stabilized PAYJAR-003 baseline; domain tickets raise module targets.
+  coverageThreshold: {
+    global: {
+      statements: 85.96,
+      branches: 71.38,
+      functions: 94.8,
+      lines: 85.85,
+    },
+  },
 };

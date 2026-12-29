@@ -1,12 +1,12 @@
 import { NextFunction, Request, Response } from 'express';
-import { ZodError, ZodTypeAny } from 'zod';
+import { ZodError, ZodType } from 'zod';
 
 import { AppError } from './errors.js';
 
 type Schemas = {
-  body?: ZodTypeAny;
-  params?: ZodTypeAny;
-  query?: ZodTypeAny;
+  body?: ZodType;
+  params?: ZodType<Request['params']>;
+  query?: ZodType<Request['query']>;
 };
 
 export const validateRequest = (schemas: Schemas) => (request: Request, _response: Response, next: NextFunction): void => {

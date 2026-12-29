@@ -6,7 +6,7 @@ import {
   expect,
   test,
 } from '@jest/globals';
-import type { Pool } from 'pg';
+import { Pool } from 'pg';
 
 import type { Kobo } from '../../src/budgeting/money.js';
 import { AppError } from '../../src/errors.js';
@@ -30,11 +30,14 @@ import {
 import { BudgetingService } from '../../src/services/budgeting.service.js';
 
 import {
+  assertTestDatabaseReady,
   clearData,
   createTestPool,
   expectDatabaseError,
   resetSchema,
+  TEST_DATABASE_URL,
 } from './support/postgres.js';
+import { validateTestDatabaseUrl } from './support/test-database-url.js';
 
 const USER_1 = '00000000-0000-0000-0000-000000000001';
 const USER_2 = '00000000-0000-0000-0000-000000000002';
@@ -105,6 +108,7 @@ const seedJars = async (budgetId: string) => {
 
 beforeAll(async () => {
   pool = createTestPool();
+  await assertTestDatabaseReady(pool);
   await resetSchema(pool);
 });
 
@@ -785,5 +789,316 @@ describe('budgeting persistence and integration (PostgreSQL)', () => {
       [USER_1, 'active'],
     );
     expect(budgets.rowCount).toBe(1);
+  });
+
+  test('enforces append-only audit records against TRUNCATE as well as UPDATE and DELETE', async () => {
+    await createBudgetWithPeriod();
+
+    const before = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM audit_events',
+    );
+    expect(Number(before.rows[0]?.count)).toBeGreaterThan(0);
+
+    await expectDatabaseError(
+      pool.query('TRUNCATE audit_events'),
+      { code: 'P0001' },
+    );
+    await expectDatabaseError(
+      pool.query('TRUNCATE TABLE audit_events CASCADE'),
+      { code: 'P0001' },
+    );
+
+    const after = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM audit_events',
+    );
+    expect(after.rows[0]?.count).toBe(before.rows[0]?.count);
+  });
+
+  test('enforces rollover revision and current-row partial unique indexes', async () => {
+    const { budget, period } = await createBudgetWithPeriod(LARGE_KOBO);
+    await seedJars(budget.id);
+
+    await service.saveJarAllocations({
+      userId: USER_1,
+      budgetId: budget.id,
+      periodId: period.id,
+      allocations: [
+        { jarId: JAR_STANDARD, amountKobo: 30_000n, expectedVersion: 0 },
+      ],
+    });
+    await service.closeBudgetPeriod({
+      userId: USER_1,
+      actorId: USER_1,
+      periodId: period.id,
+      expectedVersion: period.version,
+      nextPeriod: {
+        startsOn: '2026-12-01',
+        endsOn: '2026-12-31',
+        name: 'December',
+      },
+    });
+
+    // These four partial unique indexes are dropped in pg-mem tests; verify all
+    // four exist and reject duplicates in PostgreSQL while allowing superseded rows.
+    const indexes = await pool.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes
+       WHERE schemaname = 'public' AND tablename = 'rollover_records'`,
+    );
+    expect(indexes.rows.map(row => row.indexname)).toEqual(
+      expect.arrayContaining([
+        'rollover_records_jar_revision',
+        'rollover_records_general_revision',
+        'rollover_records_current_jar',
+        'rollover_records_current_general',
+      ]),
+    );
+
+    let sequence = 100;
+    const insertRolloverRow = (
+      scope: 'jar' | 'general_pool',
+      jarId: string | null,
+      revision: number,
+      supersededAt: string | null,
+    ): Promise<unknown> => {
+      sequence += 1;
+      const id = `40000000-0000-0000-0000-${String(sequence).padStart(12, '0')}`;
+      return pool.query(
+        `INSERT INTO rollover_records
+           (id, user_id, budget_id, period_id, jar_id, scope, revision, policy,
+            closing_balance_kobo, carried_forward_kobo, released_to_general_pool_kobo,
+            shortfall_kobo, superseded_at, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+                 CASE WHEN $6 = 'jar' THEN 'carry_forward' ELSE NULL END,
+                 1000, 1000, 0, 0, $8, $2)`,
+        [
+          id,
+          USER_1,
+          budget.id,
+          period.id,
+          jarId,
+          scope,
+          revision,
+          supersededAt,
+        ],
+      );
+    };
+
+    const supersededAt = '2026-11-20T12:00:00.000Z';
+
+    // (period_id, jar_id, revision) WHERE scope = 'jar': superseded_at is non-null,
+    // so only the jar revision index applies.
+    await expectDatabaseError(
+      insertRolloverRow('jar', JAR_STANDARD, 1, supersededAt),
+      { code: '23505', constraint: 'rollover_records_jar_revision' },
+    );
+
+    // (period_id, jar_id) WHERE scope = 'jar' AND superseded_at IS NULL: distinct
+    // revision avoids jar_revision so only current_jar applies.
+    await expectDatabaseError(
+      insertRolloverRow('jar', JAR_STANDARD, 99, null),
+      { code: '23505', constraint: 'rollover_records_current_jar' },
+    );
+
+    await expectDatabaseError(
+      insertRolloverRow('general_pool', null, 1, supersededAt),
+      { code: '23505', constraint: 'rollover_records_general_revision' },
+    );
+
+    await expectDatabaseError(
+      insertRolloverRow('general_pool', null, 99, null),
+      { code: '23505', constraint: 'rollover_records_current_general' },
+    );
+
+    // A superseded revision coexists with the current revision without conflict.
+    await expect(
+      insertRolloverRow('jar', JAR_STANDARD, 2, supersededAt),
+    ).resolves.toBeDefined();
+  });
+
+  test('enforces service-level budget and period ownership for other users', async () => {
+    const { budget, period } = await createBudgetWithPeriod();
+    await seedJars(budget.id);
+
+    await expect(
+      service.getBudgetState({
+        userId: USER_2,
+        budgetId: budget.id,
+        periodId: period.id,
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    await expect(
+      service.getBudgetState({ userId: USER_2 }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    await expect(
+      service.recordExpense({
+        userId: USER_2,
+        idempotencyKey: nextIdempotencyKey('cross-user-expense'),
+        periodId: period.id,
+        categoryId: CATEGORY_1,
+        amountKobo: 1_000n,
+        occurredAt: '2026-11-05T10:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    await expect(
+      service.closeBudgetPeriod({
+        userId: USER_2,
+        actorId: USER_2,
+        periodId: period.id,
+        expectedVersion: period.version,
+        nextPeriod: {
+          startsOn: '2026-12-01',
+          endsOn: '2026-12-31',
+          name: 'December',
+        },
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    await expect(
+      service.closeBudgetPeriod({
+        userId: USER_1,
+        actorId: USER_2,
+        periodId: period.id,
+        expectedVersion: period.version,
+        nextPeriod: {
+          startsOn: '2026-12-01',
+          endsOn: '2026-12-31',
+          name: 'December',
+        },
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    await expect(getBudget(pool, budget.id)).resolves.toMatchObject({
+      userId: USER_1,
+      status: 'active',
+    });
+    await expect(getBudgetPeriod(pool, period.id)).resolves.toMatchObject({
+      userId: USER_1,
+      status: 'active',
+    });
+    await expect(listExpenses(pool, period.id)).resolves.toHaveLength(0);
+  });
+
+  test('persists idempotent expense writes and rejects conflicting replays', async () => {
+    const { budget, period } = await createBudgetWithPeriod();
+    await seedJars(budget.id);
+
+    const expenseCommand = {
+      userId: USER_1,
+      idempotencyKey: nextIdempotencyKey('expense-replay'),
+      periodId: period.id,
+      categoryId: CATEGORY_1,
+      jarId: JAR_STANDARD,
+      amountKobo: 42_000n,
+      occurredAt: '2026-11-05T10:00:00.000Z',
+    };
+
+    const first = await service.recordExpense(expenseCommand);
+    await expect(service.recordExpense(expenseCommand)).resolves.toMatchObject({
+      id: first.id,
+      amountKobo: 42_000n,
+    });
+    await expect(
+      service.recordExpense({ ...expenseCommand, amountKobo: 42_001n }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    const persisted = await listExpenses(pool, period.id);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]?.id).toBe(first.id);
+  });
+
+  test('allows only one of two concurrent period closes for the same version', async () => {
+    const { budget, period } = await createBudgetWithPeriod();
+    await seedJars(budget.id);
+
+    const closeCommand = {
+      userId: USER_1,
+      actorId: USER_1,
+      periodId: period.id,
+      expectedVersion: period.version,
+      nextPeriod: {
+        startsOn: '2026-12-01',
+        endsOn: '2026-12-31',
+        name: 'December',
+      },
+    };
+
+    const results = await Promise.allSettled([
+      service.closeBudgetPeriod(closeCommand),
+      service.closeBudgetPeriod(closeCommand),
+    ]);
+
+    const fulfilled = results.filter(result => result.status === 'fulfilled');
+    const rejected = results.filter(result => result.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      statusCode: 409,
+    });
+
+    await expect(listBudgetPeriods(pool, budget.id)).resolves.toHaveLength(2);
+    await expect(listPeriodJarSummaries(pool, period.id)).resolves.toHaveLength(
+      2,
+    );
+    await expect(listRolloverRecords(pool, period.id)).resolves.toHaveLength(3);
+    const periodState = await getBudgetPeriod(pool, period.id);
+    expect(periodState).toMatchObject({ status: 'closed' });
+  });
+
+  test('refuses destructive operations against non-payjar_test databases', async () => {
+    const statements: string[] = [];
+    const fakeAppPool = {
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [{ database: 'payjar' }], rowCount: 1 };
+      },
+    } as unknown as Pool;
+
+    await expect(resetSchema(fakeAppPool)).rejects.toThrow(
+      'Refusing destructive tests outside payjar_test.',
+    );
+    await expect(clearData(fakeAppPool)).rejects.toThrow(
+      'Refusing destructive tests outside payjar_test.',
+    );
+    expect(statements).toHaveLength(2);
+    expect(statements.every(sql => sql.includes('current_database()'))).toBe(
+      true,
+    );
+
+    // Live PostgreSQL proof: a connection to the local `postgres` maintenance DB
+    // is also rejected by both URL validation and live database-name checks.
+    const otherUrl = new URL(TEST_DATABASE_URL);
+    otherUrl.pathname = '/postgres';
+    expect(() => validateTestDatabaseUrl(otherUrl.toString())).toThrow(
+      /payjar_test/,
+    );
+
+    const otherPool = new Pool({
+      connectionString: otherUrl.toString(),
+      max: 1,
+      connectionTimeoutMillis: 5_000,
+    });
+    try {
+      const current = await otherPool.query<{ database: string }>(
+        'SELECT current_database() AS database',
+      );
+      expect(current.rows[0]?.database).toBe('postgres');
+
+      await expect(resetSchema(otherPool)).rejects.toThrow(
+        'Refusing destructive tests outside payjar_test.',
+      );
+      await expect(clearData(otherPool)).rejects.toThrow(
+        'Refusing destructive tests outside payjar_test.',
+      );
+
+      const untouched = await otherPool.query<{ name: string | null }>(
+        "SELECT to_regclass('public.budgets') AS name",
+      );
+      expect(untouched.rows[0]?.name).toBeNull();
+    } finally {
+      await otherPool.end();
+    }
   });
 });

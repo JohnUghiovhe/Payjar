@@ -1,0 +1,72 @@
+name: Integration Tests
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    name: PostgreSQL integration tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAYJAR_TEST_DB_PORT: '55432'
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/payjar_test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck source and tests
+        run: |
+          npm run typecheck
+          npx tsc -p tests/tsconfig.json --noEmit
+
+      - name: Start isolated PostgreSQL 16 test database from Compose
+        run: docker compose -f compose.test.yml -p payjar-test up -d --wait
+
+      - name: Confirm database readiness and loopback port binding
+        run: |
+          npm run test:db:ready
+          npm run test:db:status
+          docker inspect payjar-postgres-test --format '{{json .NetworkSettings.Ports}}'
+
+      - name: Run portable test suite (no database required)
+        run: npm run test:coverage
+
+      - name: Run all tests against isolated test database
+        run: npm run test:all
+
+      - name: Print PostgreSQL test logs on failure
+        if: failure()
+        run: docker compose -f compose.test.yml -p payjar-test logs postgres-test
+
+      - name: Remove disposable test resources and verify removal
+        if: always()
+        run: |
+          docker compose -f compose.test.yml -p payjar-test down -v --remove-orphans
+          if docker inspect payjar-postgres-test >/dev/null 2>&1; then
+            echo "Expected payjar-postgres-test container to be removed."
+            exit 1
+          fi
+          if docker volume inspect payjar-test-pgdata >/dev/null 2>&1; then
+            echo "Expected payjar-test-pgdata volume to be removed."
+            exit 1
+          fi

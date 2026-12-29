@@ -1,4 +1,5 @@
-import { describe, expect, test } from '@jest/globals';
+import { afterEach, describe, expect, test } from '@jest/globals';
+import type { Pool } from 'pg';
 import { newDb } from 'pg-mem';
 
 import { initializeDatabase } from '../../src/database.js';
@@ -65,9 +66,12 @@ const AUDIT_1 = '90000000-0000-0000-0000-000000000001';
 const ROLLOVER_1 = 'a0000000-0000-0000-0000-000000000001';
 const SUMMARY_1 = 'b0000000-0000-0000-0000-000000000001';
 
+const openPools = new Set<Pool>();
+
 const createTestPool = async () => {
   const db = newDb();
   const pool = new (db.adapters.createPg().Pool)();
+  openPools.add(pool);
   await initializeDatabase(pool, { postgresFeatures: false });
   return pool;
 };
@@ -121,6 +125,12 @@ const seedPeriodAndJar = async () => {
 };
 
 describe('budgeting repositories', () => {
+  afterEach(async () => {
+    const pools = [...openPools];
+    openPools.clear();
+    await Promise.all(pools.map(pool => pool.end()));
+  });
+
   test('creates and retrieves users, budgets, and the active budget', async () => {
     const { pool } = await seedUserAndBudget();
 
@@ -437,6 +447,7 @@ describe('budgeting repositories', () => {
     await expect(listRolloverRecords(pool, period.id)).resolves.toHaveLength(1);
 
     // pg-mem silently omits rollover rows when these partial indexes are active.
+    // Real index and constraint enforcement is verified by test:integration.
     await pool.query(
       `DROP INDEX IF EXISTS rollover_records_jar_revision;
        DROP INDEX IF EXISTS rollover_records_general_revision;
@@ -482,9 +493,10 @@ describe('budgeting repositories', () => {
   });
 
   test('formats database dates without shifting the calendar day', () => {
-    // node-postgres returns date columns as a Date at local midnight. This
-    // guards against toISOString() shifting the day in positive UTC offsets.
+    // node-postgres returns local-midnight Dates; pg-mem returns UTC-midnight Dates.
     expect(toLocalDate(new Date(2026, 10, 1))).toBe('2026-11-01');
+    expect(toLocalDate(new Date(2026, 10, 1, 0, 0, 0, 1))).toBe('2026-11-01');
+    expect(toLocalDate(new Date('2026-11-01T00:00:00.000Z'))).toBe('2026-11-01');
     expect(toLocalDate('2026-12-31')).toBe('2026-12-31');
   });
 });

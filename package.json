@@ -5,12 +5,21 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/server.js",
     "dev": "tsc -w -p tsconfig.json",
     "migrate": "node dist/migrate.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
-    "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand",
+    "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --coverage",
+    "test:db:up": "node scripts/postgres-test-db.mjs up",
+    "test:db:recreate": "node scripts/postgres-test-db.mjs recreate",
+    "test:db:ready": "node scripts/postgres-test-db.mjs ready",
+    "test:db:status": "node scripts/postgres-test-db.mjs status",
+    "test:db:reset": "node scripts/postgres-test-db.mjs reset",
+    "test:db:stop": "node scripts/postgres-test-db.mjs stop",
+    "test:db:down": "node scripts/postgres-test-db.mjs down",
+    "test:integration": "npm run test:db:ready && node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand",
     "test:all": "npm test && npm run test:integration"
   },
   "keywords": [
@@ -22,19 +31,23 @@
   "author": "",
   "license": "ISC",
   "type": "module",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11.19.1 <12"
+  },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^4.18.2",
     "pg": "^8.13.1",
     "swagger-ui-express": "^5.0.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^4.17.21",
     "@types/jest": "^29.5.14",
-    "@types/node": "^20.4.2",
+    "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
     "@types/supertest": "^6.0.2",
     "@types/swagger-ui-express": "^4.1.8",
@@ -44,5 +57,8 @@
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
     "typescript": "^6.0.2"
+  },
+  "overrides": {
+    "qs": "^6.16.3"
   }
 }

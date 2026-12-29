@@ -12,8 +12,15 @@ PayJar is a backend-driven wallet and transaction system built around double-ent
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 24.22.3 (npm 11.19.1; the project supports Node.js 24 and npm 11)
 - PostgreSQL 14+
+
+Use Node Version Manager (nvm) to select the project runtime:
+
+```bash
+nvm install 24.22.3
+nvm use 24.22.3
+```
 
 ## Environment variables
 
@@ -30,8 +37,14 @@ are implemented.
 ```bash
 npm ci --ignore-scripts
 npm run build
+npm run typecheck
 npm start
 ```
+
+`npm run build` compiles the application into `dist/`. `npm run typecheck`
+validates the same source without writing build output. Dependency lifecycle
+scripts are disabled during installation; this project does not require them
+to build or run.
 
 The server applies pending migrations from `database/migrations` at startup
 before serving traffic.
@@ -141,57 +154,163 @@ operations for audit records.
 
 ```bash
 npm test
+npm run test:coverage
 ```
 
 The default Jest suite runs the portable migrations against pg-mem with
-PostgreSQL features disabled. pg-mem cannot parse exclusion constraints or
+PostgreSQL features disabled. It excludes `tests/integration/` and does not need
+a running PostgreSQL instance. pg-mem cannot parse exclusion constraints or
 advisory locks and mishandles partial unique indexes on composite-FK parent
 tables after an `UPDATE`, so those constraints are covered by the
 `.postgres.sql` add-on instead.
 
+`npm run test:coverage` writes reports to `coverage/` (HTML, lcov, JSON, and
+terminal text) and enforces the measured baseline floors. See
+[`docs/TEST-BASELINE.md`](docs/TEST-BASELINE.md) for baseline measurements,
+pg-mem limitations, and the no-unjustified-regression policy.
+
 ### PostgreSQL persistence and integration tests
 
-The persistence suite runs the same service flows against a real PostgreSQL
-database, so it covers the PostgreSQL-only constraints, real transactions and
-rollbacks, row locking, and append-only audit triggers that pg-mem cannot
-emulate.
+The persistence suite runs service flows against real PostgreSQL, covering the
+PostgreSQL-only constraints, real transactions and rollbacks, row locking,
+advisory-locked migrations, and append-only audit triggers that pg-mem cannot
+emulate. It is excluded from `npm test` and `npm run test:coverage`.
 
-Start the Podman (or Docker) test database:
+#### Reproducible disposable test environment
 
-```powershell
-./scripts/postgres-test-db.ps1 up
-```
+`compose.test.yml` defines an isolated PostgreSQL 16 environment:
 
-Then run the integration suite:
+| Setting | Value |
+| --- | --- |
+| Image | `postgres:16-alpine` (PostgreSQL 16) |
+| Compose project / container | `payjar-test` / `payjar-postgres-test` |
+| Database | `payjar_test` only (no `payjar` application database) |
+| Host port binding | `127.0.0.1:55432` (IPv4 loopback only) |
+| Credentials | Synthetic test-only `postgres` / `postgres` |
+| Data volume | Dedicated disposable volume `payjar-test-pgdata` |
+| Health check | `pg_isready -h 127.0.0.1 -U postgres -d payjar_test` |
+
+Isolation and safety guarantees:
+
+- **Separate from development:** container `payjar-postgres-test`, volume
+  `payjar-test-pgdata`, and Compose project `payjar-test` are distinct from any
+  development container such as `payjar-postgres` and its volumes or data.
+- **Loopback-only exposure:** PostgreSQL is published only on `127.0.0.1`. The
+  lifecycle manager also verifies the live container port binding and fails if
+  it is exposed on `0.0.0.0` or any other non-loopback interface.
+- **URL guard (PAYJAR-001):** `TEST_DATABASE_URL` (default
+  `postgresql://postgres:postgres@127.0.0.1:55432/payjar_test`) must use a
+  `postgres:`/`postgresql:` protocol, a loopback host (`127.0.0.1`, `localhost`,
+  `[::1]`), and path `/payjar_test`, with no query string or fragment.
+- **Live destructive guards:** `resetSchema` and `clearData` check
+  `current_database() === 'payjar_test'` and refuse `NODE_ENV=production` before
+  issuing any `DROP SCHEMA` or `TRUNCATE`. They never touch another database.
+- **Label-guarded cleanup:** `stop`, `down`, and `recreate` refuse to stop or
+  remove any container unless it carries both
+  `com.payjar.component=postgres-test` and `com.payjar.disposable=true` labels.
+  Volume removal is refused if any container still references it.
+
+#### Lifecycle commands (Windows and Linux)
+
+Prerequisites: Docker Engine/Desktop (`docker compose`) or Podman Desktop/CLI.
+The npm commands run identically in PowerShell on Windows and bash/zsh on Linux.
+The manager uses `docker compose` or `podman compose` with `compose.test.yml`
+when a Compose provider is available, and otherwise falls back to direct
+`docker`/`podman` commands with the exact same Compose settings (so a Podman
+installation without `podman-compose` or `docker-compose` still works).
+
+| Goal | npm command (Windows & Linux) | Compose equivalent |
+| --- | --- | --- |
+| Start test DB and wait until ready | `npm run test:db:up` | `docker compose -f compose.test.yml -p payjar-test up -d --wait` |
+| Check DB readiness only (non-destructive) | `npm run test:db:ready` | `pg_isready -h 127.0.0.1 -p 55432 -U postgres -d payjar_test` |
+| Check container health, port binding, and DB | `npm run test:db:status` | `docker compose -f compose.test.yml -p payjar-test ps` |
+| Run PostgreSQL integration tests | `npm run test:integration` | Requires ready DB; runs `test:db:ready` gate first |
+| Run portable + integration suites | `npm run test:all` | Requires ready DB |
+| Reset test data (recreate `public` schema) | `npm run test:db:reset` | Data/schema reset inside `payjar_test` only |
+| Full fresh container + volume recreate | `npm run test:db:recreate` | `down -v` followed by `up -d` |
+| Stop test DB (keep container and volume) | `npm run test:db:stop` | `docker compose -f compose.test.yml -p payjar-test stop` |
+| Remove disposable test container and volume | `npm run test:db:down` | `docker compose -f compose.test.yml -p payjar-test down -v` |
+
+Typical local flow on either platform:
 
 ```bash
+npm ci
+npm run test:db:up
+npm run test:db:status
 npm run test:integration
-```
-
-Run everything:
-
-```bash
 npm run test:all
+npm run test:db:down
 ```
 
-The script creates a `payjar-postgres` container on `127.0.0.1:55432` with the
-`payjar` application database and the `payjar_test` test database. Override the
-test connection with `TEST_DATABASE_URL` if you use another local server:
+`npm run test:integration` runs `npm run test:db:ready` first, so integration
+suites never start before PostgreSQL accepts connections on `payjar_test`. It
+then runs `tests/integration` sequentially (`--runInBand`) because suites share
+`payjar_test` and reset or truncate tables. `npm test` needs no database and can
+be run while the test container is stopped or removed.
 
-```bash
-TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/payjar_test npm run test:integration
-```
+PowerShell callers can still run `./scripts/postgres-test-db.ps1 <action>` with
+`up`, `recreate`, `ready`, `status`, `reset`, `stop`, or `down`; it is a thin
+wrapper around `scripts/postgres-test-db.mjs` and never removes `payjar-postgres`.
 
-The integration suite drops and recreates the `public` schema. It only accepts local PostgreSQL URLs for a dedicated database named `payjar_test` without connection query overrides. Never point it at a database containing data you want to keep.
+#### Port conflicts and custom test URLs
 
-Use `127.0.0.1` rather than `localhost` with Podman on Windows: `localhost` can
-resolve to IPv6 `::1`, while Podman publishes the port on IPv4.
+- If `55432` is already in use (for example, by a legacy `payjar-postgres`
+  container that publishes `0.0.0.0:55432`), either run the disposable test DB on
+  another loopback port or stop the legacy container (stopping does not delete
+  its data). Our scripts never stop or delete `payjar-postgres`.
+  With an alternate port:
 
-Stop the test database when you are finished:
+  ```bash
+  # Linux / macOS
+  export PAYJAR_TEST_DB_PORT=55433
+  export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/payjar_test
+  npm run test:db:up
+  npm run test:integration
+  ```
 
-```powershell
-./scripts/postgres-test-db.ps1 down
-```
+  ```powershell
+  # Windows PowerShell
+  $env:PAYJAR_TEST_DB_PORT = '55433'
+  $env:TEST_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:55433/payjar_test'
+  npm run test:db:up
+  npm run test:integration
+  ```
+
+- Prefer `127.0.0.1` over `localhost` on Windows with Podman: `localhost` can
+  resolve to IPv6 `::1` while the container port is published on IPv4 loopback.
+- You can also point `TEST_DATABASE_URL` at any local PostgreSQL server's
+  `payjar_test` database (for example a CI `services:` container). The
+  readiness gate and test suites do not require the container to have been
+  started by our script.
+
+#### Linux CI
+
+`.github/workflows/integration-tests.yml` runs on GitHub-hosted `ubuntu-latest`:
+it starts `compose.test.yml` with `docker compose`, verifies readiness and
+loopback binding, runs typechecks, portable coverage, and `npm run test:all`,
+and always removes the disposable test container and volume afterwards.
+
+#### What the PostgreSQL suites verify
+
+- **Migration lifecycle (`tests/integration/migrations.postgres.test.ts`):**
+  fresh database applies all migrations including `.postgres.sql` add-ons;
+  reruns skip applied migrations without altering `applied_at`; a failing
+  migration rolls back earlier DDL/DML statements in the same transaction and
+  allows retry once fixed; failure inside a `.postgres.sql` add-on rolls back its
+  portable file too; modified portable SQL or `.postgres.sql` sidecars fail
+  checksum validation; concurrent runs are serialized by PostgreSQL advisory
+  locks so migrations execute once; PostgreSQL-specific constraints (`EXCLUDE`,
+  partial unique indexes, append-only triggers) are enforced. Failure and
+  checksum tests use disposable fixtures in OS temporary directories and
+  isolated database schemas — repository migration files are never modified.
+- **Persistence and constraints (`tests/integration/budgeting.postgres.test.ts`):**
+  budget creation and service/DB ownership, unique active budget, non-overlapping
+  periods, income and expense persistence, idempotent income and expense writes,
+  optimistic locking on jar allocations and concurrent period closes,
+  transaction rollbacks on mid-transaction failures, period close/reopen/re-close
+  history, rollover persistence including partial unique rollover indexes,
+  append-only audit enforcement on `UPDATE`/`DELETE`/`TRUNCATE`, and refusal of
+  destructive helpers against non-`payjar_test` databases.
 
 
 ## API endpoints
