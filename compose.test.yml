@@ -1,0 +1,49 @@
+# Isolated, disposable PostgreSQL 16 environment for integration tests only.
+#
+# Works with Docker Compose and Podman Compose:
+#   docker compose -f compose.test.yml up -d
+#   podman compose -f compose.test.yml up -d
+# Or via the cross-platform manager (recommended; also verifies readiness and loopback binding):
+#   npm run test:db:up
+#
+# Isolation guarantees:
+# - Separate project and container (`payjar-test` / `payjar-postgres-test`) from any development database.
+# - Only creates `payjar_test`; never creates an application `payjar` database here.
+# - Publishes PostgreSQL only on IPv4 loopback (`127.0.0.1`), never `0.0.0.0`.
+# - Uses synthetic, local-only credentials (`postgres` / `postgres`). Never use production secrets.
+# - Uses a dedicated disposable volume (`payjar-test-pgdata`). Removing only this project's
+#   resources never touches development databases or volumes.
+
+name: payjar-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: payjar-postgres-test
+    restart: "no"
+    labels:
+      com.payjar.component: postgres-test
+      com.payjar.disposable: "true"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: payjar_test
+    ports:
+      - "127.0.0.1:${PAYJAR_TEST_DB_PORT:-55432}:5432"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U postgres -d payjar_test
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
+    name: payjar-test-pgdata
+    labels:
+      com.payjar.component: postgres-test
+      com.payjar.disposable: "true"
