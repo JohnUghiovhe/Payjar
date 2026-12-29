@@ -1,12 +1,20 @@
-# Ignore node_modules
+# Dependencies
 node_modules/
 
-# Build output
-dist
-build
+# Build and test output
+dist/
+build/
+coverage/
 
-# Environment files
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
 env.local
+*.local.env
+*.pem
+*.key
 
+# Local/system files
 .DS_Store
 config.bat
